@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<meta name="theme-color" content="#ffffff">
+<meta name="format-detection" content="telephone=no">
+<title> </title>
+<style>
+  html,body{margin:0;padding:0;width:100%;height:100%;background:#fff;overflow:hidden;
+    -webkit-tap-highlight-color:transparent;-webkit-user-select:none;user-select:none;}
+  #fx{display:block;width:100%;height:100%;background:#fff;}
+</style>
+</head>
+<body>
+<canvas id="fx"></canvas>
+<script>
+(function(){
+  /* ================= 可调参数 ================= */
+  var CFG = {
+    duration : 2000,   // 烟花总时长（毫秒），到点收尾
+    fade     : 260,    // 收尾淡出（毫秒）
+    replay   : true,   // 点击屏幕重播
+    rise     : 0.42,   // 升空耗时（秒）
+    scale    : 1       // 整体大小倍率
+  };
+  /* =========================================== */
+
+  var cv = document.getElementById('fx'), ctx = cv.getContext('2d');
+  var W = 0, H = 0, k = 1, dpr = Math.min(window.devicePixelRatio || 1, 2);
+  var parts = [], rockets = [], raf = null;
+  var playing = false, ended = false, t0 = 0, last = 0;
+
+  function resize(){
+    W = window.innerWidth; H = window.innerHeight;
+    cv.width = Math.floor(W * dpr); cv.height = Math.floor(H * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    k = (Math.min(W, H) / 800) * CFG.scale;
+    ctx.clearRect(0, 0, W, H);
+  }
+
+  /* ---------- 升空 ---------- */
+  function spawnRocket(tY, hue, type){
+    var y0 = H + 12 * k, dist = y0 - H * tY;
+    rockets.push({
+      x: W * (0.2 + Math.random() * 0.6), y: y0,
+      vy: -dist / CFG.rise,             // 单位：像素/秒
+      ty: H * tY, hue: hue, type: type
+    });
+  }
+
+  /* ---------- 爆开 ---------- */
+  function burst(px, py, hue, type){
+    var n = 0, i, a, s, h;
+
+    if(type === 'ring'){                       // 环形：等速、压扁
+      n = 150;
+      for(i = 0; i < n; i++){
+        a = (i / n) * 6.2832 + Math.random() * 0.03;
+        s = (420 + Math.random() * 130) * k;
+        parts.push(newP(px, py, Math.cos(a) * s, Math.sin(a) * s * 0.7,
+          hue + Math.random() * 18 - 9, 260, 0.42, 950 + Math.random() * 300, 1.9));
+      }
+    } else if(type === 'willow'){              // 垂柳：慢、重力大、尾长
+      n = 180;
+      for(i = 0; i < n; i++){
+        a = Math.random() * 6.2832;
+        s = (150 + Math.random() * 260) * k;
+        parts.push(newP(px, py, Math.cos(a) * s, Math.sin(a) * s,
+          hue + Math.random() * 30 - 15, 560, 0.6, 1250 + Math.random() * 450, 1.7));
+      }
+    } else {                                   // 球形：双色混合
+      n = 230;
+      for(i = 0; i < n; i++){
+        a = Math.random() * 6.2832;
+        s = (190 + Math.random() * 430) * k;
+        h = Math.random() < 0.3 ? (hue + 170) % 360 : hue;
+        parts.push(newP(px, py, Math.cos(a) * s, Math.sin(a) * s,
+          h + Math.random() * 36 - 18, 265, 0.42, 800 + Math.random() * 460, 2.0));
+      }
+    }
+    for(i = 0; i < 14; i++){                   // 爆心闪光
+      a = Math.random() * 6.2832; s = (60 + Math.random() * 90) * k;
+      parts.push(newP(px, py, Math.cos(a) * s, Math.sin(a) * s, 55, 0, 0.9, 220, 2.8));
+    }
+  }
+
+  function newP(px, py, vx, vy, hue, g, drag, lifeMs, w){
+    return { x: px, y: py, px: px, py: py, vx: vx, vy: vy, tr: [[px, py]],
+             h: (hue + 360) % 360, g: g * k, d: drag, life: 0, max: lifeMs, w: w * Math.max(k, .85) };
+  }
+
+  /* ---------- 物理：按时间推进，与帧率无关 ---------- */
+  function step(dtMs){
+    var dt = Math.min(dtMs, 250) / 1000, i, r, p;
+
+    for(i = rockets.length - 1; i >= 0; i--){
+      r = rockets[i];
+      r.vy += 70 * k * dt;
+      r.y += r.vy * dt;
+      if(r.y <= r.ty || r.vy >= 0){
+        burst(r.x, Math.max(r.y, r.ty), r.hue, r.type);
+        rockets.splice(i, 1);
+      }
+    }
+
+    for(i = parts.length - 1; i >= 0; i--){
+      p = parts[i];
+      var damp = Math.pow(p.d, dt);
+      p.vx *= damp; p.vy *= damp;
+      p.vy += p.g * dt;
+      p.px = p.x; p.py = p.y;
+      p.x += p.vx * dt; p.y += p.vy * dt;
+      p.tr.push([p.x, p.y]);
+      if(p.tr.length > 7) p.tr.shift();
+      p.life += dtMs;
+      if(p.life >= p.max) parts.splice(i, 1);
+      else if(p.y > H + 40 || p.x < -60 || p.x > W + 60) parts.splice(i, 1);
+    }
+  }
+
+  /* ---------- 绘制 ---------- */
+  function draw(){
+    ctx.clearRect(0, 0, W, H);
+    var i, r, p, f;
+
+    ctx.lineCap = 'round';
+
+    for(i = 0; i < rockets.length; i++){
+      r = rockets[i];
+      var gd = ctx.createLinearGradient(r.x, r.y + 30 * k, r.x, r.y);
+      gd.addColorStop(0, 'rgba(255,175,60,0)');
+      gd.addColorStop(1, 'hsla(' + r.hue + ',100%,72%,0.95)');
+      ctx.strokeStyle = gd; ctx.lineWidth = 2.6 * k;
+      ctx.beginPath(); ctx.moveTo(r.x, r.y + 30 * k); ctx.lineTo(r.x, r.y); ctx.stroke();
+      ctx.fillStyle = '#fff';
+      ctx.beginPath(); ctx.arc(r.x, r.y, 2.3 * k, 0, 6.2832); ctx.fill();
+    }
+
+    for(i = 0; i < parts.length; i++){
+      p = parts[i];
+      f = 1 - p.life / p.max;
+      var al = Math.min(1, 0.45 + f * 0.75);
+      // 柔光
+      ctx.fillStyle = 'hsla(' + p.h + ',100%,62%,' + (al * 0.13) + ')';
+      ctx.beginPath(); ctx.arc(p.x, p.y, p.w * (1.6 + f * 1.6), 0, 6.2832); ctx.fill();
+      // 尾巴（历史轨迹折线）
+      if(p.tr.length > 1){
+        ctx.strokeStyle = 'hsla(' + p.h + ',100%,' + (48 + f * 10) + '%,' + al + ')';
+        ctx.lineWidth = p.w * (0.7 + f * 0.9);
+        ctx.beginPath();
+        ctx.moveTo(p.tr[0][0], p.tr[0][1]);
+        for(var q = 1; q < p.tr.length; q++) ctx.lineTo(p.tr[q][0], p.tr[q][1]);
+        ctx.stroke();
+      }
+      // 核心亮点
+      ctx.fillStyle = 'hsla(' + p.h + ',100%,' + (64 + f * 12) + '%,' + al + ')';
+      ctx.beginPath(); ctx.arc(p.x, p.y, p.w * (0.4 + f * 0.5), 0, 6.2832); ctx.fill();
+    }
+  }
+
+  /* ---------- 主循环 ---------- */
+  function frame(){
+    var now = Date.now(), dt = now - last;
+    last = now;
+    step(dt);
+    draw();
+
+    if(playing || rockets.length || parts.length){
+      raf = requestAnimationFrame(frame);
+    } else {
+      raf = null;
+      if(!ended){ ended = true; }          // 已自然收尾，canvas 已清空，呈纯白
+    }
+  }
+
+  /* ---------- 时间轴 ---------- */
+  function start(){
+    if(raf) cancelAnimationFrame(raf);
+    raf = null; parts.length = 0; rockets.length = 0;
+    ended = false; playing = true;
+    ctx.clearRect(0, 0, W, H);
+    t0 = last = Date.now();
+    raf = requestAnimationFrame(frame);
+
+    var plan = [
+      {at:   0, tY:0.34, hue:345, type:'sphere'},
+      {at: 170, tY:0.26, hue:195, type:'ring'  },
+      {at: 340, tY:0.40, hue: 42, type:'sphere'},
+      {at: 500, tY:0.22, hue:285, type:'willow'},
+      {at: 660, tY:0.36, hue:  8, type:'sphere'}
+    ];
+    var fired = 0;
+
+    var timer = setInterval(function(){
+      if(!playing){ clearInterval(timer); return; }
+      var el = Date.now() - t0;
+      while(fired < plan.length && el >= plan[fired].at){
+        spawnRocket(plan[fired].tY, plan[fired].hue, plan[fired].type);
+        fired++;
+      }
+      if(el >= CFG.duration){              // 严格 2 秒
+        playing = false; clearInterval(timer);
+        setTimeout(function(){             // 余烬散尽后回到纯白
+          parts.length = 0; rockets.length = 0;
+          if(raf){ cancelAnimationFrame(raf); raf = null; }
+          ctx.clearRect(0, 0, W, H);
+          ended = true;
+        }, CFG.fade);
+      }
+    }, 16);
+  }
+
+  /* ---------- 交互 ---------- */
+  function replay(){ if(CFG.replay && !playing) start(); }
+
+  resize();
+  window.addEventListener('resize', resize);
+  start();
+  document.addEventListener('touchstart', replay, {passive:true});
+  document.addEventListener('mousedown', replay);
+})();
+</script>
+</body>
+</html>
